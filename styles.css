@@ -2620,6 +2620,19 @@ footer {
     font-size: 0.85rem;
 }
 
+.my-review-tag {
+    display: inline-flex;
+    align-items: center;
+    background: rgba(15, 82, 87, 0.1);
+    color: var(--primary);
+    font-size: 0.7rem;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+}
+
 .reviewer-origin {
     font-size: 0.82rem;
     color: var(--text-muted);
@@ -2723,9 +2736,44 @@ footer {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
     padding-top: 14px;
     border-top: 1px solid #f0f4f4;
     font-size: 0.82rem;
+}
+
+.review-owner-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.review-action-btn {
+    background: none;
+    border: 1px solid #e1e7e7;
+    padding: 5px 11px;
+    border-radius: 16px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    transition: var(--transition);
+    color: var(--text-muted);
+}
+
+.edit-review-btn:hover {
+    background: rgba(15, 82, 87, 0.08);
+    color: var(--primary);
+    border-color: var(--primary);
+}
+
+.delete-review-btn:hover {
+    background: rgba(225, 45, 57, 0.08);
+    color: #c92a2a;
+    border-color: #e03131;
 }
 
 .helpful-btn {
@@ -3213,6 +3261,92 @@ footer {
     flex-wrap: wrap;
 }
 
+/* Delete Review Confirmation Modal */
+.delete-modal-dialog {
+    max-width: 440px;
+    text-align: center;
+}
+
+.delete-modal-body {
+    padding-top: 8px;
+}
+
+.delete-warning-icon {
+    width: 64px;
+    height: 64px;
+    border-radius: 50%;
+    background: rgba(225, 45, 57, 0.1);
+    color: #e03131;
+    font-size: 1.7rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin-bottom: 16px;
+}
+
+.delete-modal-body h3 {
+    font-size: 1.5rem;
+    color: var(--dark);
+    margin-bottom: 8px;
+}
+
+.delete-modal-body > p {
+    font-size: 0.92rem;
+    color: var(--text-muted);
+    line-height: 1.55;
+    margin-bottom: 18px;
+}
+
+.delete-review-preview {
+    background: #f9fbfb;
+    border: 1px solid #e2ebeb;
+    border-radius: 10px;
+    padding: 14px 16px;
+    text-align: left;
+    margin-bottom: 24px;
+}
+
+.delete-preview-meta {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 6px;
+    font-size: 0.88rem;
+    color: var(--dark);
+}
+
+.delete-preview-stars {
+    color: #e5a93b;
+    font-size: 0.8rem;
+    display: inline-flex;
+    gap: 2px;
+}
+
+.delete-review-preview p {
+    font-size: 0.86rem;
+    color: #555e61;
+    line-height: 1.5;
+    font-style: italic;
+    margin: 0;
+}
+
+.delete-modal-actions {
+    justify-content: center;
+}
+
+.btn-danger {
+    background-color: #e03131;
+    color: var(--white);
+    border: 2px solid #e03131;
+}
+
+.btn-danger:hover {
+    background-color: #c92a2a;
+    border-color: #c92a2a;
+    transform: translateY(-2px);
+}
+
 /* ==========================================================================
    Responsive Breakpoints for Reviews
    ========================================================================== */
@@ -3283,5 +3417,55 @@ footer {
     .cta-banner-actions .btn {
         width: 100%;
     }
+}
+
+/* ==========================================================================
+   Gallery Expand / Collapse
+   ========================================================================== */
+.gallery-collapsible {
+    position: relative;
+    transition: max-height 0.45s ease;
+}
+
+.gallery-collapsible.collapsed {
+    max-height: 440px;
+    overflow: hidden;
+}
+
+.gallery-collapsible.collapsed::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 150px;
+    background: linear-gradient(to bottom, rgba(255, 255, 255, 0) 0%, #ffffff 95%);
+    pointer-events: none;
+    z-index: 5;
+}
+
+.gallery-toggle-wrap {
+    display: flex;
+    justify-content: center;
+    margin-top: 28px;
+}
+
+.gallery-toggle-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    padding: 13px 30px;
+    border-radius: 50px;
+    font-weight: 600;
+    cursor: pointer;
+    box-shadow: 0 8px 22px rgba(15, 82, 87, 0.22);
+}
+
+.gallery-toggle-btn .toggle-chevron {
+    transition: transform 0.3s ease;
+}
+
+.gallery-toggle-btn.expanded .toggle-chevron {
+    transform: rotate(180deg);
 }
 

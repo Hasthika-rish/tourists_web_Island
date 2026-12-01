@@ -239,9 +239,40 @@ document.addEventListener('DOMContentLoaded', () => {
         }, 5000); // Change image every 5 seconds
     }
 
-    // 7. Interactive Gallery Filter
+    // 7. Interactive Gallery Filter & Expand/Collapse
     const galleryFilterBtns = document.querySelectorAll('.gallery-filter-btn');
     const galleryItems = document.querySelectorAll('.gallery-item');
+    const galleryCollapsible = document.getElementById('galleryCollapsible');
+    const toggleGalleryBtn = document.getElementById('toggleGalleryBtn');
+    const toggleGalleryText = document.getElementById('toggleGalleryText');
+
+    function setGalleryExpanded(expanded) {
+        if (!galleryCollapsible || !toggleGalleryBtn) return;
+        galleryCollapsible.classList.toggle('collapsed', !expanded);
+        toggleGalleryBtn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+        toggleGalleryBtn.classList.toggle('expanded', expanded);
+        if (toggleGalleryText) {
+            toggleGalleryText.textContent = expanded
+                ? 'Collapse Gallery'
+                : `Expand Full Gallery (${galleryItems.length} Photos)`;
+        }
+    }
+
+    // Initialize collapsed state with photo count
+    setGalleryExpanded(false);
+
+    if (toggleGalleryBtn && galleryCollapsible) {
+        toggleGalleryBtn.addEventListener('click', () => {
+            const isCurrentlyCollapsed = galleryCollapsible.classList.contains('collapsed');
+            setGalleryExpanded(isCurrentlyCollapsed);
+            if (!isCurrentlyCollapsed) {
+                const gallerySection = document.getElementById('gallery');
+                if (gallerySection) {
+                    gallerySection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }
+            }
+        });
+    }
 
     function getVisibleGalleryItems() {
         return Array.from(galleryItems).filter(item => item.style.display !== 'none');
@@ -263,6 +294,11 @@ document.addEventListener('DOMContentLoaded', () => {
                     item.style.display = 'none';
                 }
             });
+
+            // Auto-expand when user filters the gallery
+            if (galleryCollapsible && galleryCollapsible.classList.contains('collapsed')) {
+                setGalleryExpanded(true);
+            }
         });
     });
 
@@ -373,11 +409,15 @@ document.addEventListener('DOMContentLoaded', () => {
     const CLOUD_REVIEWS_URL = 'https://kvdb.io/3umq2rHdkoxQtaNjZr1L1L/thambapanni_reviews';
     const LOCAL_STORAGE_KEY = 'thambapanni_customer_reviews';
     const HELPFUL_STORAGE_KEY = 'thambapanni_helpful_reviews';
+    const MY_REVIEWS_STORAGE_KEY = 'thambapanni_my_reviews';
+    const OWNER_TOKEN_STORAGE_KEY = 'thambapanni_reviewer_token';
 
     let allReviews = [];
     let currentFilter = 'all';
     let currentSort = 'newest';
     let searchQuery = '';
+    let editingReviewId = null;
+    let deletingReviewId = null;
 
     // DOM Elements for Reviews
     const reviewsGrid = document.getElementById('reviewsGrid');
@@ -410,6 +450,20 @@ document.addEventListener('DOMContentLoaded', () => {
     const ratingFeedbackText = document.getElementById('ratingFeedbackText');
     const submitReviewBtn = document.getElementById('submitReviewBtn');
     const reviewFormStatus = document.getElementById('reviewFormStatus');
+    const reviewModalTitle = document.getElementById('reviewModalTitle');
+    const reviewModalSubtitle = document.getElementById('reviewModalSubtitle');
+    const reviewSuccessTitle = document.getElementById('reviewSuccessTitle');
+    const reviewSuccessDesc = document.getElementById('reviewSuccessDesc');
+    const reviewAuthorNameInput = document.getElementById('reviewAuthorName');
+    const reviewCommentInput = document.getElementById('reviewComment');
+
+    // Delete Modal DOM Elements
+    const deleteReviewModal = document.getElementById('deleteReviewModal');
+    const deleteReviewModalOverlay = document.getElementById('deleteReviewModalOverlay');
+    const closeDeleteModalBtn = document.getElementById('closeDeleteModalBtn');
+    const cancelDeleteReviewBtn = document.getElementById('cancelDeleteReviewBtn');
+    const confirmDeleteReviewBtn = document.getElementById('confirmDeleteReviewBtn');
+    const deleteReviewPreview = document.getElementById('deleteReviewPreview');
 
     // Helper: HTML escaping to prevent XSS
     function escapeHTML(str) {
@@ -553,6 +607,99 @@ document.addEventListener('DOMContentLoaded', () => {
         }, 1500);
     }
 
+    // Ownership Helpers (tracks reviews created on this browser)
+    function getOwnerToken(createIfMissing = false) {
+        try {
+            let token = localStorage.getItem(OWNER_TOKEN_STORAGE_KEY);
+            if (!token && createIfMissing) {
+                token = 'usr_' + Date.now() + '_' + Math.random().toString(36).slice(2, 10);
+                localStorage.setItem(OWNER_TOKEN_STORAGE_KEY, token);
+            }
+            return token || '';
+        } catch (e) {
+            return '';
+        }
+    }
+
+    function getMyReviewIds() {
+        try {
+            const raw = JSON.parse(localStorage.getItem(MY_REVIEWS_STORAGE_KEY) || '[]');
+            return Array.isArray(raw) ? raw : [];
+        } catch (e) {
+            return [];
+        }
+    }
+
+    function addMyReviewId(id) {
+        if (!id) return;
+        const ids = getMyReviewIds();
+        if (!ids.includes(id)) {
+            ids.push(id);
+            try {
+                localStorage.setItem(MY_REVIEWS_STORAGE_KEY, JSON.stringify(ids));
+            } catch (e) {
+                console.error('Failed to save user review ID', e);
+            }
+        }
+    }
+
+    function removeMyReviewId(id) {
+        if (!id) return;
+        const ids = getMyReviewIds().filter(item => item !== id);
+        try {
+            localStorage.setItem(MY_REVIEWS_STORAGE_KEY, JSON.stringify(ids));
+        } catch (e) {
+            console.error('Failed to remove user review ID', e);
+        }
+    }
+
+    function isMyReview(rev) {
+        if (!rev || !rev.id) return false;
+        if (getMyReviewIds().includes(rev.id)) return true;
+        const token = getOwnerToken(false);
+        return Boolean(token && rev.ownerToken && rev.ownerToken === token);
+    }
+
+    function saveReviewsLocally() {
+        try {
+            localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(allReviews));
+        } catch (err) {
+            console.error('LocalStorage write error:', err);
+        }
+    }
+
+    /**
+     * Fetch latest cloud reviews, apply a pure mutator to the array, and persist back.
+     * Prevents concurrent visitors' reviews from overwriting each other.
+     */
+    async function syncCloudReviews(mutator) {
+        try {
+            const cloudResp = await fetch(CLOUD_REVIEWS_URL, { cache: 'no-cache' });
+            let cloudList = [];
+            if (cloudResp.ok) {
+                cloudList = await cloudResp.json();
+                if (!Array.isArray(cloudList)) cloudList = [cloudList];
+                cloudList = cloudList.filter(r => r && r.id && !r.id.startsWith('seed_'));
+            } else {
+                cloudList = [...allReviews];
+            }
+
+            const updatedList = mutator(cloudList);
+
+            await fetch(CLOUD_REVIEWS_URL, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(updatedList)
+            });
+
+            if (cloudSyncStatus) {
+                cloudSyncStatus.innerHTML = '<i class="fa-solid fa-cloud-arrow-up"></i> Live synced for all visitors';
+            }
+        } catch (netErr) {
+            console.log('Background cloud sync notice:', netErr);
+        }
+    }
+
     // Calculate & Update Overall Rating Statistics
     function updateRatingStats() {
         if (!allReviews || allReviews.length === 0) {
@@ -613,7 +760,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 </div>
             `;
             const firstBtn = document.getElementById('firstReviewBtn');
-            if (firstBtn) firstBtn.addEventListener('click', openReviewModal);
+            if (firstBtn) firstBtn.addEventListener('click', () => openReviewModal());
             if (noReviewsFound) noReviewsFound.style.display = 'none';
             return;
         }
@@ -672,8 +819,11 @@ document.addEventListener('DOMContentLoaded', () => {
             const initials = getInitials(rev.name);
             const starsHTML = renderStarsHTML(rev.rating || 5);
             const isHelpful = isReviewHelpfulMarked(rev.id);
+            const ownReview = isMyReview(rev);
             const justAddedClass = rev.justAdded ? ' just-added' : '';
             const justAddedBadge = rev.justAdded ? '<span class="just-added-badge"><i class="fa-solid fa-sparkles"></i> New</span>' : '';
+            const editedLabel = rev.edited ? ' • Edited' : '';
+            const ownBadgeHTML = ownReview ? '<span class="my-review-tag">You</span>' : '';
 
             const replyHTML = rev.reply && rev.reply.trim() !== '' ? `
                 <div class="host-reply-box">
@@ -685,8 +835,15 @@ document.addEventListener('DOMContentLoaded', () => {
                 </div>
             ` : '';
 
-            const recommendHTML = rev.recommend !== false ? `
-                <span class="recommend-tag"><i class="fa-solid fa-check"></i> Recommends this tour</span>
+            const ownerActionsHTML = ownReview ? `
+                <div class="review-owner-actions">
+                    <button type="button" class="review-action-btn edit-review-btn" data-review-id="${escapeHTML(rev.id)}" title="Edit your review" aria-label="Edit your review">
+                        <i class="fa-regular fa-pen-to-square"></i> Edit
+                    </button>
+                    <button type="button" class="review-action-btn delete-review-btn" data-review-id="${escapeHTML(rev.id)}" title="Delete your review" aria-label="Delete your review">
+                        <i class="fa-regular fa-trash-can"></i> Delete
+                    </button>
+                </div>
             ` : '';
 
             return `
@@ -699,9 +856,10 @@ document.addEventListener('DOMContentLoaded', () => {
                                 <h4>
                                     ${escapeHTML(rev.name)}
                                     <i class="fa-solid fa-circle-check verified-icon" title="Verified Guest"></i>
+                                    ${ownBadgeHTML}
                                 </h4>
                                 <span class="reviewer-origin">
-                                    <i class="fa-regular fa-calendar-check"></i> ${escapeHTML(rev.date || 'Recent')}
+                                    <i class="fa-regular fa-calendar-check"></i> ${escapeHTML(rev.date || 'Recent')}${editedLabel}
                                 </span>
                             </div>
                         </div>
@@ -719,6 +877,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         <button type="button" class="helpful-btn${isHelpful ? ' active' : ''}" data-review-id="${escapeHTML(rev.id)}">
                             <i class="fa-${isHelpful ? 'solid' : 'regular'} fa-thumbs-up"></i> Helpful (${Number(rev.helpful || 0)})
                         </button>
+                        ${ownerActionsHTML}
                     </div>
                 </div>
             `;
@@ -731,15 +890,61 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (id) toggleHelpfulReview(id);
             });
         });
+
+        // Attach owner edit & delete handlers
+        reviewsGrid.querySelectorAll('.edit-review-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const id = btn.getAttribute('data-review-id');
+                const review = allReviews.find(r => r.id === id);
+                if (review && isMyReview(review)) {
+                    openReviewModal(review);
+                }
+            });
+        });
+
+        reviewsGrid.querySelectorAll('.delete-review-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const id = btn.getAttribute('data-review-id');
+                if (id) openDeleteModal(id);
+            });
+        });
     }
 
-    // Modal Control Functions
-    function openReviewModal() {
+    // Modal Control Functions (Create & Edit)
+    function setReviewModalMode(reviewToEdit) {
+        const btnText = submitReviewBtn ? submitReviewBtn.querySelector('.btn-text') : null;
+        const btnSpinner = submitReviewBtn ? submitReviewBtn.querySelector('.btn-spinner') : null;
+
+        if (reviewToEdit && reviewToEdit.id) {
+            editingReviewId = reviewToEdit.id;
+            if (reviewModalTitle) reviewModalTitle.textContent = 'Edit Your Review';
+            if (reviewModalSubtitle) {
+                reviewModalSubtitle.textContent = 'Update your rating, name, or review below. Changes will be saved live for all visitors.';
+            }
+            if (btnText) btnText.innerHTML = '<i class="fa-solid fa-check"></i> Save Changes';
+            if (btnSpinner) btnSpinner.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Saving...';
+            if (reviewAuthorNameInput) reviewAuthorNameInput.value = reviewToEdit.name || '';
+            if (reviewCommentInput) reviewCommentInput.value = reviewToEdit.comment || '';
+            setRatingPicker(Math.min(5, Math.max(1, Math.round(Number(reviewToEdit.rating) || 5))));
+        } else {
+            editingReviewId = null;
+            if (submitReviewForm) submitReviewForm.reset();
+            if (reviewModalTitle) reviewModalTitle.textContent = 'Share Your Experience with Nalaka';
+            if (reviewModalSubtitle) {
+                reviewModalSubtitle.textContent = 'Your honest review helps future travellers discover the wonders of Sri Lanka with peace of mind. It will be published live for everyone to see.';
+            }
+            if (btnText) btnText.innerHTML = '<i class="fa-solid fa-paper-plane"></i> Publish Review';
+            if (btnSpinner) btnSpinner.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Publishing...';
+            setRatingPicker(5);
+        }
+    }
+
+    function openReviewModal(reviewToEdit = null) {
         if (!reviewModal) return;
+        const targetReview = (reviewToEdit && reviewToEdit.id) ? reviewToEdit : null;
         if (reviewFormScreen) reviewFormScreen.style.display = 'block';
         if (reviewSuccessState) reviewSuccessState.style.display = 'none';
-        if (submitReviewForm) submitReviewForm.reset();
-        setRatingPicker(5);
+        setReviewModalMode(targetReview);
         if (reviewFormStatus) reviewFormStatus.textContent = '';
         reviewModal.classList.add('active');
         reviewModal.setAttribute('aria-hidden', 'false');
@@ -750,30 +955,112 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!reviewModal) return;
         reviewModal.classList.remove('active');
         reviewModal.setAttribute('aria-hidden', 'true');
+        editingReviewId = null;
         document.body.style.overflow = '';
     }
 
-    if (openReviewModalBtn) openReviewModalBtn.addEventListener('click', openReviewModal);
-    if (openReviewModalBtn2) openReviewModalBtn2.addEventListener('click', openReviewModal);
+    if (openReviewModalBtn) openReviewModalBtn.addEventListener('click', () => openReviewModal());
+    if (openReviewModalBtn2) openReviewModalBtn2.addEventListener('click', () => openReviewModal());
     if (closeReviewModalBtn) closeReviewModalBtn.addEventListener('click', closeReviewModal);
     if (cancelReviewBtn) cancelReviewBtn.addEventListener('click', closeReviewModal);
     if (closeSuccessModalBtn) closeSuccessModalBtn.addEventListener('click', closeReviewModal);
     if (reviewModalOverlay) reviewModalOverlay.addEventListener('click', closeReviewModal);
 
-    // Escape key closes modal
+    // Delete Modal Control Functions
+    function openDeleteModal(id) {
+        if (!deleteReviewModal) return;
+        const review = allReviews.find(r => r.id === id);
+        if (!review || !isMyReview(review)) return;
+
+        deletingReviewId = id;
+        if (deleteReviewPreview) {
+            const snippet = (review.comment || '').length > 140
+                ? review.comment.slice(0, 140).trim() + '...'
+                : (review.comment || '');
+            deleteReviewPreview.innerHTML = `
+                <div class="delete-preview-meta">
+                    <strong>${escapeHTML(review.name)}</strong>
+                    <span class="delete-preview-stars">${renderStarsHTML(review.rating || 5)}</span>
+                </div>
+                <p>"${escapeHTML(snippet)}"</p>
+            `;
+        }
+        deleteReviewModal.classList.add('active');
+        deleteReviewModal.setAttribute('aria-hidden', 'false');
+        document.body.style.overflow = 'hidden';
+    }
+
+    function closeDeleteModal() {
+        if (!deleteReviewModal) return;
+        deleteReviewModal.classList.remove('active');
+        deleteReviewModal.setAttribute('aria-hidden', 'true');
+        deletingReviewId = null;
+        document.body.style.overflow = '';
+    }
+
+    if (closeDeleteModalBtn) closeDeleteModalBtn.addEventListener('click', closeDeleteModal);
+    if (cancelDeleteReviewBtn) cancelDeleteReviewBtn.addEventListener('click', closeDeleteModal);
+    if (deleteReviewModalOverlay) deleteReviewModalOverlay.addEventListener('click', closeDeleteModal);
+
+    if (confirmDeleteReviewBtn) {
+        confirmDeleteReviewBtn.addEventListener('click', async () => {
+            if (!deletingReviewId) return;
+            const targetId = deletingReviewId;
+            const review = allReviews.find(r => r.id === targetId);
+            if (!review || !isMyReview(review)) {
+                closeDeleteModal();
+                return;
+            }
+
+            const btnText = confirmDeleteReviewBtn.querySelector('.btn-text');
+            const btnSpinner = confirmDeleteReviewBtn.querySelector('.btn-spinner');
+            if (btnText) btnText.style.display = 'none';
+            if (btnSpinner) btnSpinner.style.display = 'inline-block';
+            confirmDeleteReviewBtn.disabled = true;
+
+            // Remove locally
+            allReviews = allReviews.filter(r => r.id !== targetId);
+            removeMyReviewId(targetId);
+
+            // Clean up helpful entry for deleted review
+            try {
+                const helpfulList = getHelpfulReviews().filter(hid => hid !== targetId);
+                localStorage.setItem(HELPFUL_STORAGE_KEY, JSON.stringify(helpfulList));
+            } catch (e) {}
+
+            saveReviewsLocally();
+            updateRatingStats();
+            renderReviews();
+
+            // Sync deletion to Cloud KVDB
+            await syncCloudReviews(cloudList => cloudList.filter(r => r && r.id !== targetId));
+
+            if (btnText) btnText.style.display = 'inline-block';
+            if (btnSpinner) btnSpinner.style.display = 'none';
+            confirmDeleteReviewBtn.disabled = false;
+
+            closeDeleteModal();
+        });
+    }
+
+    // Escape key closes active review modals
     document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape' && reviewModal && reviewModal.classList.contains('active')) {
-            closeReviewModal();
+        if (e.key === 'Escape') {
+            if (deleteReviewModal && deleteReviewModal.classList.contains('active')) {
+                closeDeleteModal();
+            } else if (reviewModal && reviewModal.classList.contains('active')) {
+                closeReviewModal();
+            }
         }
     });
 
-    // Review Form Submission Handling
+    // Review Form Submission Handling (Create & Edit)
     if (submitReviewForm) {
         submitReviewForm.addEventListener('submit', async (e) => {
             e.preventDefault();
 
-            const name = document.getElementById('reviewAuthorName').value.trim();
-            const comment = document.getElementById('reviewComment').value.trim();
+            const name = reviewAuthorNameInput ? reviewAuthorNameInput.value.trim() : '';
+            const comment = reviewCommentInput ? reviewCommentInput.value.trim() : '';
             const rating = parseInt(selectedRatingValue.value || '5', 10);
 
             if (!name || !comment) {
@@ -791,74 +1078,102 @@ document.addEventListener('DOMContentLoaded', () => {
             if (btnSpinner) btnSpinner.style.display = 'inline-block';
             submitReviewBtn.disabled = true;
 
-            const now = new Date();
-            const dateStr = now.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+            const isEditing = Boolean(editingReviewId);
+            const targetId = editingReviewId;
 
-            const newReview = {
-                id: 'rev_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6),
-                name: name,
-                rating: rating,
-                comment: comment,
-                date: dateStr,
-                reply: '',
-                helpful: 0,
-                verified: true,
-                timestamp: Date.now(),
-                justAdded: true
-            };
-
-            // Optimistic local update
-            allReviews.unshift(newReview);
-            try {
-                localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(allReviews));
-            } catch (err) {
-                console.error('LocalStorage write error:', err);
-            }
-
-            // Re-render UI immediately
-            updateRatingStats();
-            renderReviews();
-
-            // Prepare WhatsApp direct link for sharing
-            if (shareReviewWhatsAppBtn) {
-                const whatsappMsg = `Hello Nalaka!%0A%0A*New Guest Review for Thambapanni Rides*%0A*Rating:* ${rating}/5 Stars%0A*Name:* ${encodeURIComponent(name)}%0A*Review:* ${encodeURIComponent(comment)}%0A%0AThank you for a wonderful experience with Thambapanni Rides!`;
-                shareReviewWhatsAppBtn.href = `https://wa.me/94710747041?text=${whatsappMsg}`;
-            }
-
-            // Post to Cloud KVDB asynchronously
-            try {
-                // Fetch fresh cloud data, merge, and put
-                const cloudResp = await fetch(CLOUD_REVIEWS_URL);
-                let cloudList = [];
-                if (cloudResp.ok) {
-                    cloudList = await cloudResp.json();
-                    if (!Array.isArray(cloudList)) cloudList = [cloudList];
-                } else {
-                    cloudList = allReviews;
+            if (isEditing) {
+                const existingIndex = allReviews.findIndex(r => r.id === targetId);
+                if (existingIndex === -1 || !isMyReview(allReviews[existingIndex])) {
+                    if (btnText) btnText.style.display = 'inline-block';
+                    if (btnSpinner) btnSpinner.style.display = 'none';
+                    submitReviewBtn.disabled = false;
+                    closeReviewModal();
+                    return;
                 }
 
-                // Prepend new review if not existing
-                if (!cloudList.some(r => r.id === newReview.id)) {
-                    cloudList.unshift(newReview);
+                const ownerToken = allReviews[existingIndex].ownerToken || getOwnerToken(true);
+                const updatedReview = {
+                    ...allReviews[existingIndex],
+                    name: name,
+                    rating: rating,
+                    comment: comment,
+                    edited: true,
+                    editedTimestamp: Date.now(),
+                    ownerToken: ownerToken
+                };
+
+                allReviews[existingIndex] = updatedReview;
+                saveReviewsLocally();
+                updateRatingStats();
+                renderReviews();
+
+                if (shareReviewWhatsAppBtn) {
+                    const whatsappMsg = `Hello Nalaka!%0A%0A*Updated Guest Review for Thambapanni Rides*%0A*Rating:* ${rating}/5 Stars%0A*Name:* ${encodeURIComponent(name)}%0A*Review:* ${encodeURIComponent(comment)}%0A%0AThank you for a wonderful experience with Thambapanni Rides!`;
+                    shareReviewWhatsAppBtn.href = `https://wa.me/94710747041?text=${whatsappMsg}`;
                 }
 
-                await fetch(CLOUD_REVIEWS_URL, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(cloudList)
+                if (reviewSuccessTitle) reviewSuccessTitle.textContent = 'Your Review Has Been Updated!';
+                if (reviewSuccessDesc) {
+                    reviewSuccessDesc.textContent = 'Your updated review has been saved and synced live for all visitors viewing Thambapanni Rides.';
+                }
+
+                await syncCloudReviews(cloudList => {
+                    const idx = cloudList.findIndex(r => r && r.id === updatedReview.id);
+                    if (idx !== -1) {
+                        cloudList[idx] = { ...cloudList[idx], ...updatedReview };
+                    } else {
+                        cloudList.unshift(updatedReview);
+                    }
+                    return cloudList;
                 });
+            } else {
+                const now = new Date();
+                const dateStr = now.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+                const ownerToken = getOwnerToken(true);
 
-                if (cloudSyncStatus) {
-                    cloudSyncStatus.innerHTML = '<i class="fa-solid fa-cloud-arrow-up"></i> Live synced for all visitors';
+                const newReview = {
+                    id: 'rev_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6),
+                    name: name,
+                    rating: rating,
+                    comment: comment,
+                    date: dateStr,
+                    reply: '',
+                    helpful: 0,
+                    verified: true,
+                    timestamp: Date.now(),
+                    justAdded: true,
+                    ownerToken: ownerToken
+                };
+
+                addMyReviewId(newReview.id);
+                allReviews.unshift(newReview);
+                saveReviewsLocally();
+                updateRatingStats();
+                renderReviews();
+
+                if (shareReviewWhatsAppBtn) {
+                    const whatsappMsg = `Hello Nalaka!%0A%0A*New Guest Review for Thambapanni Rides*%0A*Rating:* ${rating}/5 Stars%0A*Name:* ${encodeURIComponent(name)}%0A*Review:* ${encodeURIComponent(comment)}%0A%0AThank you for a wonderful experience with Thambapanni Rides!`;
+                    shareReviewWhatsAppBtn.href = `https://wa.me/94710747041?text=${whatsappMsg}`;
                 }
-            } catch (netErr) {
-                console.log('Background cloud sync notice:', netErr);
+
+                if (reviewSuccessTitle) reviewSuccessTitle.textContent = 'Thank You for Your Wonderful Review!';
+                if (reviewSuccessDesc) {
+                    reviewSuccessDesc.textContent = 'Your review has been successfully published live and is now visible to other travellers worldwide visiting Thambapanni Rides.';
+                }
+
+                await syncCloudReviews(cloudList => {
+                    if (!cloudList.some(r => r && r.id === newReview.id)) {
+                        cloudList.unshift(newReview);
+                    }
+                    return cloudList;
+                });
             }
 
             // Restore button & show success state
             if (btnText) btnText.style.display = 'inline-block';
             if (btnSpinner) btnSpinner.style.display = 'none';
             submitReviewBtn.disabled = false;
+            editingReviewId = null;
 
             if (reviewFormScreen) reviewFormScreen.style.display = 'none';
             if (reviewSuccessState) reviewSuccessState.style.display = 'block';
