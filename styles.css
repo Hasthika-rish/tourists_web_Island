@@ -2588,6 +2588,8 @@ footer {
     display: flex;
     align-items: center;
     gap: 12px;
+    min-width: 0;
+    flex: 1;
 }
 
 .reviewer-avatar {
@@ -2606,13 +2608,20 @@ footer {
     text-transform: uppercase;
 }
 
+.reviewer-info {
+    min-width: 0;
+}
+
 .reviewer-info h4 {
     font-size: 1.02rem;
     margin-bottom: 2px;
     color: var(--dark);
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 6px;
+    line-height: 1.3;
+    word-break: break-word;
 }
 
 .verified-icon {
@@ -2644,6 +2653,7 @@ footer {
 .review-card-rating {
     text-align: right;
     flex-shrink: 0;
+    padding-top: 2px;
 }
 
 .review-stars {
